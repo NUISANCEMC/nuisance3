@@ -189,11 +189,11 @@ bool IsPrimaryParticle(::genie::GHepParticle const &p,
     }
   }
 
-  // Finally, this should mean that our partcile is marked for transport through
+  // Finally, this should mean that our particle is marked for transport through
   // the nucleus Could also be interactions of free proton
   if (p.Status() ==
           genie::kIStHadronInTheNucleus || // Then require the particle to be
-                                           // paseed to FSI
+                                           // passed to FSI
       (p.Status() == genie::kIStStableFinalState && // Can also have interaction
                                                     // on free proton
        GHep.Summary()->InitState().TgtPtr()->A() == 1 &&
@@ -269,7 +269,7 @@ int GetGENIEParticleStatus(::genie::GHepParticle const &p, int proc_id,
     break;
   }
 
-  if ((p.Pdg() > 1000000000) && (p.Pdg() < 2000000001)) {
+  if ((p.Pdg() > 1000000000) && (p.Pdg() < 2000000000)) {
     if (state ==
         ::NuHepMC::ParticleStatus::IncomingBeam) { // Check that it isn't
                                                    // coherent! Want to
@@ -476,6 +476,7 @@ std::shared_ptr<HepMC3::GenEvent> ToGenEvent(genie::GHepRecord const &GHep) {
 
   int TargetPDG;
   bool IsFree;
+  bool IsCoherent = (proc_id == 100) || (proc_id == 150);
 
   // Set the TargetPDG
   if (GHep.TargetNucleus() != NULL) {
@@ -523,10 +524,6 @@ std::shared_ptr<HepMC3::GenEvent> ToGenEvent(genie::GHepRecord const &GHep) {
   nucsep_vtx->set_status(::NuHepMC::VertexStatus::NucleonSeparation);
 
   evt->add_vertex(primary_vtx);
-
-  if (!IsNuElectronElastic) { // no FSI for NuEEl
-    evt->add_vertex(fsi_vtx);
-  }
 
   // This is a hack to nullify events that have particles with weird NANs in
   // them
@@ -584,7 +581,7 @@ std::shared_ptr<HepMC3::GenEvent> ToGenEvent(genie::GHepRecord const &GHep) {
         }
         continue;
       } else if ((state == ::NuHepMC::ParticleStatus::Target)) {
-        if (IsNuElectronElastic && (pid == 11)) {
+        if ((IsNuElectronElastic && (pid == 11)) || IsFree || IsCoherent) {
           primary_vtx->add_particle_in(part);
         } else {
           nucsep_vtx->add_particle_in(part);
@@ -596,7 +593,8 @@ std::shared_ptr<HepMC3::GenEvent> ToGenEvent(genie::GHepRecord const &GHep) {
       }
       log_warn("GHEP3EventSource missed Primary particle: {}", PartToStr(part));
     } else {
-      if (pid > 1000000000) { // nuclear remnant
+      if ((pid > 1000000000) &&
+          (pid < 2000000000)) { // nuclear remnant and not weird hadronic blob
         nucsep_vtx->add_particle_out(part);
         continue;
       } else if ((state == ::NuHepMC::ParticleStatus::UndecayedPhysical)) {
@@ -613,8 +611,36 @@ std::shared_ptr<HepMC3::GenEvent> ToGenEvent(genie::GHepRecord const &GHep) {
     }
   }
 
-  if (!IsNuElectronElastic && nucsep_vtx->particles_in().size()) {
-    evt->add_vertex(nucsep_vtx);
+  if (!IsNuElectronElastic) {
+    // need to consider FSI and nuclear separation vertices
+
+    if ((nucsep_vtx->particles_in().size() &&
+         !nucsep_vtx->particles_out().size()) ||
+        (!nucsep_vtx->particles_in().size() &&
+         nucsep_vtx->particles_out().size())) {
+      throw FailedGHEPParsing()
+          << "nucsep_vtx[" << nucsep_vtx->particles_in().size() << " -> "
+          << nucsep_vtx->particles_out().size() << "]" << "\n\n"
+          << GHEPToStr(GHep) << "\n\n"
+          << "  proc_id = " << proc_id << "\n\n"
+          << GHep;
+
+    } else if (nucsep_vtx->particles_in().size()) {
+      evt->add_vertex(nucsep_vtx);
+    }
+
+    if ((fsi_vtx->particles_in().size() && !fsi_vtx->particles_out().size()) ||
+        (!fsi_vtx->particles_in().size() && fsi_vtx->particles_out().size())) {
+      throw FailedGHEPParsing()
+          << "fsi_vtx[" << fsi_vtx->particles_in().size() << " -> "
+          << fsi_vtx->particles_out().size() << "]" << "\n\n"
+          << GHEPToStr(GHep) << "\n\n"
+          << "  proc_id = " << proc_id << "\n\n"
+          << GHep;
+
+    } else if (fsi_vtx->particles_in().size()) {
+      evt->add_vertex(fsi_vtx);
+    }
   }
 
   auto beamp = ::NuHepMC::Event::GetBeamParticle(*evt);
