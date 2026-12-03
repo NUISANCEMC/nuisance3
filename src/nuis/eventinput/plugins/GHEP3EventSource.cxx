@@ -685,6 +685,14 @@ std::shared_ptr<HepMC3::GenEvent> ToGenEvent(genie::GHepRecord const &GHep) {
              tgtp->pid(), TargetPDG, IsFree);
   }
 
+  TLorentzVector const *lab_vtx = GHep.Vertex();
+  if (lab_vtx) {
+    ::NuHepMC::ER5::SetLabPosition(*evt, {lab_vtx->X() * 100.,   // m -> cm
+                                          lab_vtx->Y() * 100.,
+                                          lab_vtx->Z() * 100.,
+                                          lab_vtx->T()});
+  }
+
   evt->weights().push_back(1);
 
   return evt;
